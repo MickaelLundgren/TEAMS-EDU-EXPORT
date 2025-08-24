@@ -1,0 +1,55 @@
+# Connect to Graph with the following scope
+Connect-MgGraph -Scopes "Group.Read.All"
+
+# Define log paths
+$folderPath = "$env:temp\GetSiteIDs"
+$GroupIDsNSiteIDsPth = "$folderPath\SiteIDnGroupIDpairs$(get-date -f MM-dd-yy_HHmm).csv"
+$FixinStringFile = "$folderPath\FixinString$(get-date -f MM-dd-yy_HHmm).txt"
+
+# Use all active Teams regardless of visibility (HiddenMembership removed)
+$Groups = Get-Team -Archived:$false -ErrorAction Stop
+
+$FixinString = $Null
+$NoSiteID = "The following Groups have no SiteID: "
+
+# Create the folder if it doesn't exist
+if (!(Test-Path -Path $folderPath)) {
+   New-Item -ItemType Directory -Path $folderPath | Out-Null
+}
+
+$results = @() # Initialize an array to hold the results
+
+# Get the TenantID and add it to the beginning of the fixinfile
+$FixinString = (Get-MgContext).TenantId + ": "
+
+foreach ($Group in $Groups) {
+    try {
+        $Prxadd = (Get-MgGroup -GroupId $Group.GroupId).ProxyAddresses
+        $firstGuid = [regex]::Match($prxadd, '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}').Value
+        if ($firstGuid -ne "") {
+            $FixinString += "$firstGuid, "
+            $results += [PSCustomObject]@{
+                SiteID  = $firstGuid
+                GroupID = $Group.GroupID
+            }
+        }
+        else {
+            $NoSiteID += "`r`n$($Group.GroupID)"
+        }
+    }
+    catch {
+        $results += [PSCustomObject]@{
+            SiteID  = "Unretrievable"
+            GroupID = $Group.GroupID
+        }
+    }
+}
+
+Disconnect-MgGraph
+
+# Export once after loop
+$results | Export-Csv -Path $GroupIDsNSiteIDsPth -NoTypeInformation
+$FixinString | Out-File -FilePath $FixinStringFile -Encoding UTF8
+Add-Content -Path $FixinStringFile -Value "`r`n`r`n"
+$NoSiteID | Add-Content -Path $FixinStringFile
+Invoke-Item $folderPath
